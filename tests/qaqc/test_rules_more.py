@@ -211,13 +211,22 @@ def test_band_column_rule_matches_staging():
         assert values == pytest.approx([r * 1000 + c + b / 10 for b in range(3)])
 
 
-@pytest.mark.xfail(strict=True, reason="known gap: a file with a header and no rows passes QAQC silently")
-def test_empty_traits_file():
-    status, report, _ = run_qaqc("t", {"traits": b"plot_name,campaign_name,collection_date,plot_veg_type,"
-                                                 b"subplot_cover_method,floristic_survey,sample_name,taxa,"
-                                                 b"veg_or_cover_type,phenophase,sample_fc_class,sample_fc_percent,"
-                                                 b"plant_status,canopy_position\n"})
-    assert any("no rows" in m for m in messages(report) + messages(report, "warnings"))
+SLOTS = ["campaign_metadata", "wavelengths", "granule_metadata", "plots", "traits", "spectra", "doi"]
+
+
+@pytest.mark.parametrize("slot", SLOTS)
+def test_header_only_file_fails(slot):
+    """A file in the bundle with columns but no rows fails QAQC; nothing is staged."""
+    files = bundle()
+    if slot == "plots":
+        files[slot] = b'{"type": "FeatureCollection", "features": []}'
+    else:
+        files[slot] = files[slot].split(b"\n", 1)[0] + b"\n"
+    status, report, _ = run_qaqc("b", files)
+    assert status == "QAQC_FAIL"
+    expected = "has no features" if slot == "plots" else "has no rows"
+    assert any(expected in m["message"] for m in report["files"][slot]["errors"])
+    assert staged_count() == 0
 
 
 def test_each_run_is_counted():

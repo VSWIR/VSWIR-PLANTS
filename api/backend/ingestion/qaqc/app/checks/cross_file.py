@@ -127,7 +127,7 @@ def _check_sample_trait_count_distribution(df_traits: pd.DataFrame) -> list[dict
     Count non-blank trait values per group, compute the mode across all groups,
     and warn for each sample whose count is below the mode.
     """
-    if df_traits.empty:
+    if df_traits.empty:  # pragma: no cover — an empty traits.csv fails before cross_file runs
         return []
 
     group_cols = ["campaign_name", "plot_name", "collection_date", "sample_name"]
@@ -166,7 +166,7 @@ def _check_samples_with_no_traits(df_traits: pd.DataFrame) -> list[dict]:
     where every trait value is blank/null.
     Appends a summary warning: "N of M samples in this bundle have no trait measurements."
     """
-    if df_traits.empty:
+    if df_traits.empty:  # pragma: no cover — an empty traits.csv fails before cross_file runs
         return []
 
     group_cols = ["campaign_name", "plot_name", "collection_date", "sample_name"]

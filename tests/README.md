@@ -47,10 +47,8 @@ A test marked `xfail(strict=True)` describes behaviour that is wrong today and
 waiting on a decision. It is expected to fail. When the code is fixed it starts
 passing, the run reports XPASS as a failure, and the marker must be removed.
 
-- `admin_tool`: admins can grant or remove superadmin and delete superadmins.
 - `qaqc`: traits.csv rows for one sample or plot event can disagree (taxa,
   cover %, veg type...); staging keeps the first row silently.
-- `qaqc`: a file with a header and no rows passes with no warning.
 
 ## Performance suite (`database_api_perf`)
 

@@ -11,6 +11,12 @@ To add a check for a new bundle file:
 Every file is optional (partial bundles). A check whose file isn't in the
 bundle is skipped and reported as not provided; checks downstream of it fall
 back to production for anything it would have forwarded.
+
+A file that is in the bundle but has no rows (a header only, or a GeoJSON with
+no features) is an error: leaving a file out is how a bundle skips it, so an
+empty one is most likely a broken export. Its check is skipped and later checks
+treat it as not provided. (plots.geojson with no features is reported by the
+plots check itself.)
 """
 
 from __future__ import annotations
@@ -19,6 +25,7 @@ import logging
 
 from app.checks import campaign, wavelengths, granule, plots, traits, spectra, doi, cross_file
 from app.checks.types import CheckContext, CheckResult
+from app.checks.universal import _err
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +57,14 @@ def run_all(context: CheckContext) -> tuple[dict, bool]:
     has_errors: bool = False
 
     for module, slot in CHECKS:
+        if slot not in (None, "plots") and context.data.get(slot) is not None and len(context.data[slot]) == 0:
+            logger.info("Check '%s': file has no rows", slot)
+            report[slot] = {"row_count": 0, "warnings": [],
+                            "errors": [_err(slot, "file has no rows (only a header); leave the file out "
+                                                  "of the bundle instead, or add its rows")]}
+            has_errors = True
+            context.data[slot] = None  # later checks treat it as not provided
+            continue
         if slot is not None and context.data.get(slot) is None:
             logger.info("Skipping check: %s (file not provided)", slot)
             report[slot] = {"row_count": 0, "errors": [], "warnings": [], "not_provided": True}
