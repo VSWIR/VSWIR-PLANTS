@@ -2,11 +2,8 @@
 Admin user management (Cognito). Admins and superadmins can manage users;
 nobody else can. Fake Cognito via moto.
 
-Known gaps (xfail, strict): nothing stops an admin from granting superadmin —
-to anyone, themselves included — or from deleting or demoting a superadmin.
-Superadmins can promote and reject ingestion batches. Which of these to block
-is a policy decision; when fixed, these tests start passing and the xfail
-marker must be removed.
+Superadmin status is superadmin-only (decided 2026-12-17): only a superadmin
+can grant it, take it away, or delete a superadmin's account.
 """
 import json
 
@@ -150,31 +147,60 @@ def test_cognito_error_is_500(monkeypatch):
     assert call("GET")[0] == 500
 
 
-# --- known gaps: privilege escalation by admins (policy decision pending) -----------------------------
+# --- only superadmins grant superadmin ----------------------------------------------------------------
 
-GAP = pytest.mark.xfail(strict=True, reason="known gap: admins can grant or remove superadmin; awaiting a policy decision")
-
-
-@GAP
 def test_admin_cannot_make_themselves_superadmin():
-    call("POST", "/admin/users/adam", {"group": "superadmins"}, {"username": "adam"})
+    assert call("POST", "/admin/users/adam", {"group": "superadmins"}, {"username": "adam"})[0] == 403
     assert groups_of("adam") == ["admins"]
 
 
-@GAP
 def test_admin_cannot_create_a_superadmin():
-    call("POST", body={"username": "eve", "email": "eve@example.org", "temporaryPassword": "Temp-pass-1!",
-                       "groups": ["superadmins"]})
-    assert not exists("eve") or "superadmins" not in groups_of("eve")
+    status, _ = call("POST", body={"username": "eve", "email": "eve@example.org", "temporaryPassword": "Temp-pass-1!",
+                                   "groups": ["users", "superadmins"]})
+    assert status == 403 and not exists("eve")  # refused before the user is created
 
 
-@GAP
+def test_superadmin_can_grant_superadmin():
+    assert call("POST", "/admin/users/adam", {"group": "superadmins"}, {"username": "adam"}, groups=SUPER)[0] == 200
+    assert groups_of("adam") == ["admins", "superadmins"]
+
+
+def test_superadmin_can_create_a_superadmin():
+    status, _ = call("POST", body={"username": "eve", "email": "eve@example.org", "temporaryPassword": "Temp-pass-1!",
+                                   "groups": ["superadmins"]}, groups=SUPER)
+    assert status == 201 and groups_of("eve") == ["superadmins"]
+
+
+# --- only superadmins delete or demote a superadmin ---------------------------------------------------
+
 def test_admin_cannot_delete_a_superadmin():
-    call("DELETE", "/admin/users/sam", params={"username": "sam"})
+    assert call("DELETE", "/admin/users/sam", params={"username": "sam"})[0] == 403
     assert exists("sam")
 
 
-@GAP
 def test_admin_cannot_demote_a_superadmin():
-    call("DELETE", "/admin/users/sam/groups/superadmins", params={"username": "sam", "group": "superadmins"})
-    assert groups_of("sam") == ["superadmins"]
+    status, _ = call("DELETE", "/admin/users/sam/groups/superadmins", params={"username": "sam", "group": "superadmins"})
+    assert status == 403 and groups_of("sam") == ["superadmins"]
+
+
+def test_superadmin_can_delete_and_demote_a_superadmin():
+    assert call("POST", "/admin/users/adam", {"group": "superadmins"}, {"username": "adam"}, groups=SUPER)[0] == 200
+    assert call("DELETE", "/admin/users/adam/groups/superadmins", params={"username": "adam", "group": "superadmins"},
+                groups=SUPER)[0] == 200
+    assert groups_of("adam") == ["admins"]
+    assert call("DELETE", "/admin/users/sam", params={"username": "sam"}, groups=SUPER)[0] == 200
+    assert not exists("sam")
+
+
+def test_admin_still_deletes_admins_and_users():
+    assert call("DELETE", "/admin/users/adam", params={"username": "adam"})[0] == 200
+    assert not exists("adam")
+
+
+@pytest.mark.parametrize("method,path,params", [
+    ("DELETE", "/admin/users/ghost", {"username": "ghost"}),
+    ("DELETE", "/admin/users/ghost/groups/superadmins", {"username": "ghost", "group": "superadmins"}),
+])
+def test_delete_or_demote_unknown_user(method, path, params):
+    status, body = call(method, path, params=params)
+    assert status == 400 and "not found" in body["message"]

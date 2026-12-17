@@ -23,15 +23,15 @@ def handler(event, context):
         if method == 'GET' and not username:
             return list_users()
         if method == 'POST' and not username:
-            return create_user(body)
+            return create_user(body, caller_groups)
         if method == 'DELETE' and username and not group:
-            return delete_user(username)
+            return delete_user(username, caller_groups)
         if method == 'POST' and username and path.endswith('/password'):
             return reset_password(username, body, caller_groups)
         if method == 'POST' and username and not group:
-            return add_to_group(username, body)
+            return add_to_group(username, body, caller_groups)
         if method == 'DELETE' and username and group:
-            return remove_from_group(username, group)
+            return remove_from_group(username, group, caller_groups)
 
         return respond(404, {'message': 'Route not found'})
 
@@ -62,7 +62,25 @@ def list_users():
     return respond(200, users)
 
 
-def create_user(body):
+def _require_superadmin_to_grant(group, caller_groups):
+    """Only a superadmin may make someone a superadmin (themselves included)."""
+    if group == 'superadmins' and 'superadmins' not in caller_groups:
+        raise PermissionError('Only superadmins can grant the superadmins group')
+
+
+def _require_superadmin_if_target_is_superadmin(username, caller_groups, action):
+    """Only a superadmin may delete a superadmin or take the group away."""
+    if 'superadmins' in caller_groups:
+        return
+    try:
+        target = cognito.admin_list_groups_for_user(UserPoolId=POOL_ID, Username=username)
+    except cognito.exceptions.UserNotFoundException:
+        raise ValueError(f"User '{username}' not found")
+    if any(g['GroupName'] == 'superadmins' for g in target.get('Groups', [])):
+        raise PermissionError(f'Only superadmins can {action} a superadmin')
+
+
+def create_user(body, caller_groups):
     username = body.get('username')
     email = body.get('email')
     temporary_password = body.get('temporaryPassword')
@@ -70,6 +88,9 @@ def create_user(body):
 
     if not all([username, email, temporary_password]):
         raise ValueError('username, email, and temporaryPassword are required')
+    # checked before creating the user, so a refused request leaves no user behind
+    for group in groups:
+        _require_superadmin_to_grant(group, caller_groups)
 
     cognito.admin_create_user(
         UserPoolId=POOL_ID,
@@ -92,7 +113,8 @@ def create_user(body):
     return respond(201, {'success': True})
 
 
-def delete_user(username):
+def delete_user(username, caller_groups):
+    _require_superadmin_if_target_is_superadmin(username, caller_groups, 'delete')
     cognito.admin_delete_user(
         UserPoolId=POOL_ID,
         Username=username
@@ -100,10 +122,11 @@ def delete_user(username):
     return respond(200, {'success': True})
 
 
-def add_to_group(username, body):
+def add_to_group(username, body, caller_groups):
     group = body.get('group')
     if not group:
         raise ValueError('group is required')
+    _require_superadmin_to_grant(group, caller_groups)
 
     cognito.admin_add_user_to_group(
         UserPoolId=POOL_ID,
@@ -113,7 +136,9 @@ def add_to_group(username, body):
     return respond(200, {'success': True})
 
 
-def remove_from_group(username, group):
+def remove_from_group(username, group, caller_groups):
+    if group == 'superadmins':
+        _require_superadmin_if_target_is_superadmin(username, caller_groups, 'demote')
     cognito.admin_remove_user_from_group(
         UserPoolId=POOL_ID,
         Username=username,
